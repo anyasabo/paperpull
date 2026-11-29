@@ -92,11 +92,15 @@ def test_epoch_dates_are_midnight_eastern_in_both_halves_of_the_year():
 # The first day of year 1 as epoch seconds: the "no date" value of .NET's
 # DateTime.MinValue. A 2022 tax form on a live run (2026-11-28) carried a
 # value that far back, and the whole Discover stopped on "year 0 is out of
-# range" in epoch_date.
+# range" in epoch_date. Five hours earlier, that day at midnight Eastern
+# read as UTC, is the value that gives year 0 exactly.
 NO_DATE = -62135596800
+NO_DATE_EASTERN = NO_DATE - 5 * 3600
 
 
 def test_a_date_before_any_document_is_no_date():
+    assert site.epoch_date(NO_DATE_EASTERN) == ""
+    assert site.epoch_date(NO_DATE_EASTERN * 1000) == ""
     assert site.epoch_date(NO_DATE * 1000) == ""
     assert site.epoch_date(NO_DATE) == ""
     assert site.epoch_date(-1) == ""
@@ -105,9 +109,25 @@ def test_a_date_before_any_document_is_no_date():
 
 def test_a_tax_form_with_no_date_is_dated_by_its_tax_year():
     d = {"id": "tax-2022", "type": "1099", "acctNum": "123456789", "taxYear": "2022",
-         "periodEndDate": NO_DATE * 1000, "formatTypes": {"formatType": {"isPDF": True}}}
+         "periodEndDate": NO_DATE_EASTERN, "formatTypes": {"formatType": {"isPDF": True}}}
     r = site._row("Tax Form", "Tax Document", d, ACCOUNTS, "TAX", year=2022)
     assert r["date"] == "2022-12-31"
+
+
+def test_a_statement_with_no_date_is_left_out_and_said(caplog):
+    d = {"id": "s", "type": "PI Monthly/Quarterly Statement", "acctNum": "123456789",
+         "periodEndDate": NO_DATE_EASTERN, "formatTypes": {"formatType": {"isPDF": True}}}
+    with caplog.at_level("WARNING", logger="fidelity_docs.site"):
+        assert site._row("Statement", "Statement", d, ACCOUNTS, "STMT") is None
+    assert "with no date was left out" in caplog.text
+
+
+def test_a_period_start_with_no_date_does_not_make_a_quarter():
+    d = {"id": "s", "type": "PI Monthly/Quarterly Statement", "acctNum": "123456789",
+         "periodStartDate": NO_DATE_EASTERN, "periodEndDate": 1788148800,
+         "formatTypes": {"formatType": {"isPDF": True}}}
+    r = site._row("Statement", "Statement", d, ACCOUNTS, "STMT")
+    assert r["title"] == "Statement" and r["date"] == "2026-08-31" and r["period_start"] == ""
 
 
 ACCOUNTS = {"123456789": {"type": "Brokerage", "name": "BrokerageLink"},
