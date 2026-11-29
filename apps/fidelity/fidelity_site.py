@@ -313,7 +313,7 @@ def epoch_date(value) -> str:
         v = int(value)
     except (TypeError, ValueError):
         return ""
-    if abs(v) > 10 ** 11:      # milliseconds
+    if v > 10 ** 11:           # milliseconds
         v //= 1000
     if v <= 0:
         return ""
@@ -418,6 +418,7 @@ def _row(kind: str, category: str, d: dict, accounts: dict, doc_type: str,
         if ty and str(ty).isdigit():
             date = f"{ty}-12-31"
     if not date:
+        log.warning("a %s with no date was left out of the list", kind)
         return None
     label = account_label(num, accounts)
     if not label:
@@ -431,14 +432,13 @@ def _row(kind: str, category: str, d: dict, accounts: dict, doc_type: str,
             label = f"Account {tail}"
     acct_type = (accounts.get(num) or {}).get("type") or first_acct.get("acctType") or "Brokerage"
     title = kind
-    if doc_type == "STMT" and d.get("periodStartDate") and d.get("periodEndDate"):
+    if doc_type == "STMT" and epoch_date(d.get("periodStartDate")) and epoch_date(d.get("periodEndDate")):
         # The hub calls every one "PI Monthly/Quarterly Statement". The
-        # period says which, and the filename should too.
-        try:
-            days = (int(d["periodEndDate"]) - int(d["periodStartDate"])) / 86400
-            title = "Quarterly Statement" if days > 45 else "Monthly Statement"
-        except (TypeError, ValueError):
-            pass
+        # period says which, and the filename should too. Both ends must be
+        # dates: a start with no date (epoch_date) would make any period long.
+        days = (_dt.fromisoformat(epoch_date(d["periodEndDate"]))
+                - _dt.fromisoformat(epoch_date(d["periodStartDate"]))).days
+        title = "Quarterly Statement" if days > 45 else "Monthly Statement"
     if doc_type == "TAX":
         name = str(_first(d, "docName", "formName", "taxFormName", "formType", "taxFormType",
                           "type", "description", "documentName") or "Tax Form")
