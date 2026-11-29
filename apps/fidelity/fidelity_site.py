@@ -303,14 +303,24 @@ def parse_date(text):
 
 def epoch_date(value) -> str:
     """Fidelity's dates are epoch seconds at midnight Eastern. Twelve hours
-    on, read as UTC, is that calendar day in either half of the year."""
+    on, read as UTC, is that calendar day in either half of the year.
+
+    A value at or before 1970 is no date. Fidelity sends the first day of
+    year 1, .NET's DateTime.MinValue, for a form with no date of its own
+    (a 2022 tax form, live 2026-11-28), and reading it stopped the whole
+    Discover. The caller then dates a tax form by its tax year."""
     try:
         v = int(value)
     except (TypeError, ValueError):
         return ""
-    if v > 10 ** 11:           # milliseconds
+    if abs(v) > 10 ** 11:      # milliseconds
         v //= 1000
-    return (_dt.fromtimestamp(v, _tz.utc) + _td(hours=12)).strftime("%Y-%m-%d")
+    if v <= 0:
+        return ""
+    try:
+        return (_dt.fromtimestamp(v, _tz.utc) + _td(hours=12)).strftime("%Y-%m-%d")
+    except (OverflowError, OSError, ValueError):
+        return ""
 
 
 # Runs inside the page. One POST with the page's own app headers and the
