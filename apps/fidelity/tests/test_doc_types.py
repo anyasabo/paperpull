@@ -89,6 +89,27 @@ def test_epoch_dates_are_midnight_eastern_in_both_halves_of_the_year():
     assert site.epoch_date(None) == "" and site.epoch_date("x") == ""
 
 
+# The first day of year 1 as epoch seconds: the "no date" value of .NET's
+# DateTime.MinValue. A 2022 tax form on a live run (2026-11-28) carried a
+# value that far back, and the whole Discover stopped on "year 0 is out of
+# range" in epoch_date.
+NO_DATE = -62135596800
+
+
+def test_a_date_before_any_document_is_no_date():
+    assert site.epoch_date(NO_DATE * 1000) == ""
+    assert site.epoch_date(NO_DATE) == ""
+    assert site.epoch_date(-1) == ""
+    assert site.epoch_date(10 ** 20) == ""
+
+
+def test_a_tax_form_with_no_date_is_dated_by_its_tax_year():
+    d = {"id": "tax-2022", "type": "1099", "acctNum": "123456789", "taxYear": "2022",
+         "periodEndDate": NO_DATE * 1000, "formatTypes": {"formatType": {"isPDF": True}}}
+    r = site._row("Tax Form", "Tax Document", d, ACCOUNTS, "TAX", year=2022)
+    assert r["date"] == "2022-12-31"
+
+
 ACCOUNTS = {"123456789": {"type": "Brokerage", "name": "BrokerageLink"},
             "12345": {"type": "WPS", "name": "SOME EMPLOYER RETIREMENT SAVINGS PLAN"}}
 
