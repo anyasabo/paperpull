@@ -1352,10 +1352,22 @@ def collapse_all_cards(page) -> None:
             log.info("could not collapse %r: %s", shape_label(name[:40]), error_kind(e))
 
 
+_NAME_LINK_ID_RE = re.compile(r"^accounts-name-link-button-(\d+)$")
+_ROUTED_ACCOUNT_RE = re.compile(r"/statements/(\d+)$")
+
+
+def _shows_its_route(page, header) -> bool:
+    """Whether this name-link header is for the account the statements route
+    names, #/dashboard/mydocs/documents/STATEMENTS/<account id>."""
+    link = _NAME_LINK_ID_RE.match(header.get_attribute("data-testid", timeout=1000) or "")
+    routed = _ROUTED_ACCOUNT_RE.search(_statements_path(page.url or ""))
+    return bool(link and routed and link.group(1) == routed.group(1))
+
+
 def expand_only_card(page, label: str, why: Optional[dict] = None) -> bool:
     """Expand this card's accordion, with every other one closed.
 
-    The card is ALWAYS collapsed first if it is already open. Chase fetches a
+    The card is collapsed first if it is already open. Chase fetches a
     card's documents when its accordion opens, so a card that happens to be
     expanded already never fetches anything - and a discovery run that only
     listens would record nothing for it. That is not an empty card, it is a
@@ -1365,12 +1377,21 @@ def expand_only_card(page, label: str, why: Optional[dict] = None) -> bool:
     `why` gets "would not open" when the card's accordion is on the page and
     pressing it raised. A card with no accordion on the page is not that,
     since a year's view may not draw a card that did not exist that year.
+
+    The exception is the name link of the card the personal route already
+    shows (_shows_its_route). Its section is drawn from the route, not from a
+    press, and this app reads the rows on the page, not a reply. Whether a
+    press on such a link toggles its section or follows the link was not seen
+    live, and a toggle would close the very rows to read.
     """
     for el, name in card_accordions(page):
         if name != label:
             continue
         try:
-            if (el.get_attribute("aria-expanded") or "").lower() == "true":
+            expanded = el.get_attribute("aria-expanded", timeout=1000)
+            if expanded is None and _shows_its_route(page, el):
+                return True
+            if (expanded or "").lower() == "true":
                 el.click()                      # close, so opening re-fetches
                 page.wait_for_timeout(600)
             el.click()
@@ -1521,7 +1542,19 @@ _PERSONAL_ROWS_TIMEOUT_MS = 10000
 # accordion without that reference, require one expanded card in the closest
 # shared section. A page-level, shared or ownerless table cannot establish
 # which card a date-only button belongs to.
+# The personal view at #/dashboard/mydocs/documents/STATEMENTS/<account id>
+# draws each card's header as a name link, "accounts-name-link-button-<id>",
+# with neither aria-expanded nor a label, and draws the table of the card its
+# route names alone (live, 2026-11-28). Such a header says nothing of its
+# section, so the section counts as open when the Download button in it is
+# drawn: visible to CSS and with a box. A header of any other kind still has
+# to say aria-expanded="true".
 _BUTTON_OWNERS = r"""({buttons, headers}) => {
+  const nameLink = h => /^accounts-name-link-button-\d+$/.test(h.getAttribute('data-testid') || '') &&
+      !h.hasAttribute('aria-expanded');
+  const drawn = el => el.checkVisibility({visibilityProperty: true}) &&
+      el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0;
+  const open = (h, button) => nameLink(h) ? drawn(button) : h.getAttribute('aria-expanded') === 'true';
   const ancestors = el => {
     const nodes = [];
     for (; el && !el.matches('main, [role="main"], body, html');
@@ -1545,7 +1578,7 @@ _BUTTON_OWNERS = r"""({buttons, headers}) => {
     let owners;
     if (item) {
       owners = headers.flatMap((_, i) => cardPaths[i].includes(item) ? [i] : []);
-      if (owners.length !== 1 || headers[owners[0]].getAttribute('aria-expanded') !== 'true')
+      if (owners.length !== 1 || !open(headers[owners[0]], button))
         return null;
     } else {
       owners = headers.flatMap((_, i) => controlled[i].some(el => path.includes(el)) ? [i] : []);
@@ -1556,7 +1589,7 @@ _BUTTON_OWNERS = r"""({buttons, headers}) => {
         if (owners.length) break;
       }
       if (owners.length !== 1 || controlled[owners[0]].length ||
-          headers[owners[0]].getAttribute('aria-expanded') !== 'true') return null;
+          !open(headers[owners[0]], button)) return null;
     }
     if (owners.length !== 1 || headers[owners[0]].getAttribute('aria-expanded') === 'false')
       return null;
