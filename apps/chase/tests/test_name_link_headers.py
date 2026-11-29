@@ -56,7 +56,7 @@ def fixture_page():
       for (const header of document.querySelectorAll('[data-testid^="accounts-name-link-button-"]')) {{
         header.addEventListener('click', () => {{
           window.headerClicks.push(header.id);
-          location.hash = '#/dashboard/mydocs/documents/STATEMENTS/' +
+          location.hash = '#/dashboard/overview/account/' +
               header.closest('x-card-item').dataset.account;
         }});
       }}
@@ -106,9 +106,12 @@ def test_the_card_the_route_shows_is_read_without_a_press(statements):
     assert statements.evaluate("window.headerClicks") == []
 
 
-def test_another_card_is_read_after_its_name_link_shows_it(statements):
+def test_another_card_is_passed_over_and_its_name_link_never_pressed(statements):
+    # Live on 2026-11-28, a press on a name link opened that account's own
+    # page (account detail, transactions), not its statements, and every
+    # card after it read nothing. Its card is a part of the list not read.
     listed = site.read_card_rows(statements, CARDS["222"])
-    assert statements.evaluate("window.headerClicks") == ["accounts-name-link-button-222"]
-    assert statements.url.endswith("/STATEMENTS/222")
-    assert sorted(d["date"] for d in listed) == ["2032-10-13", "2032-11-13"]
-    assert {d["account"] for d in listed} == {CARDS["222"]}
+    assert statements.evaluate("window.headerClicks") == []
+    assert statements.url.endswith("/STATEMENTS/111")
+    assert list(listed) == []
+    assert listed.passed_over == ("card",)
