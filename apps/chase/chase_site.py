@@ -1353,6 +1353,13 @@ _NAME_LINK_ID_RE = re.compile(r"^accounts-name-link-button-(\d+)$")
 _ROUTED_ACCOUNT_RE = re.compile(r"/statements/(\d+)$")
 
 
+def _is_name_link(header) -> bool:
+    """A card header that names its account and toggles nothing: the same
+    test _BUTTON_OWNERS makes in the page."""
+    return (bool(_NAME_LINK_ID_RE.match(header.get_attribute("data-testid", timeout=1000) or ""))
+            and header.get_attribute("aria-expanded", timeout=1000) is None)
+
+
 def _shows_its_route(page, header) -> bool:
     """Whether this name-link header is for the account the statements route
     names, #/dashboard/mydocs/documents/STATEMENTS/<account id>."""
@@ -1375,19 +1382,27 @@ def expand_only_card(page, label: str, why: Optional[dict] = None) -> bool:
     pressing it raised. A card with no accordion on the page is not that,
     since a year's view may not draw a card that did not exist that year.
 
-    The exception is the name link of the card the personal route already
-    shows (_shows_its_route). Its section is drawn from the route, not from a
-    press, and this app reads the rows on the page, not a reply. Whether a
-    press on such a link toggles its section or follows the link was not seen
-    live, and a toggle would close the very rows to read.
+    A name link (_is_name_link) is never pressed. On the personal route
+    #/dashboard/mydocs/documents/STATEMENTS/<account id> each card's header
+    is one, and a press opens that account's own page, its detail and
+    transactions, not its statements (live, 2026-11-28: every card after the
+    first press read nothing). The card the route names is drawn already, and
+    is read as it is. Any other card gets "would not open", so the list is
+    not noted whole without it.
     """
     for el, name in card_accordions(page):
         if name != label:
             continue
         try:
+            if _is_name_link(el):
+                if _shows_its_route(page, el):
+                    return True
+                log.info("not pressing the name link of %r: it opens the account's page",
+                         shape_label(name[:40]))
+                if why is not None:
+                    why["why"] = "would not open"
+                return False
             expanded = el.get_attribute("aria-expanded", timeout=1000)
-            if expanded is None and _shows_its_route(page, el):
-                return True
             if (expanded or "").lower() == "true":
                 el.click()                      # close, so opening re-fetches
                 page.wait_for_timeout(600)
