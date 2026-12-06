@@ -305,6 +305,9 @@ def venmo():
 def page(chromium, venmo, monkeypatch):
     """A tab on the made-up site, with the app's waits short."""
     monkeypatch.setattr(site, "POLL_MS", 25)
+    # The made-up site sends no profile answer, so the walk is not bounded by
+    # a join month, and its wait for one is kept short.
+    monkeypatch.setattr(site, "JOINED_WAIT_MS", 50)
     monkeypatch.setattr(site, "EMPTY_HOLD_MS", 200)
     monkeypatch.setattr(site, "SETTLE_MS", 1500)
     monkeypatch.setattr(site, "LAYOUT_HOLD_MS", 800)

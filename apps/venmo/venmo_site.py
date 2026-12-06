@@ -221,6 +221,17 @@ URLS = {
     "documents": DOCUMENTS_URL,
     "statements": DOCUMENTS_URL,
 }
+# The page's own answer about the signed-in user, on this site, heard while
+# Statements opens and never asked for. Its JOINED_KEY is when the account
+# joined Venmo, seen on a live account on 2026-12-06 as
+# "2016-02-05T16:07:52". Only that value is read (joined_month). Where it
+# sits in the answer was not recorded, so it is found at any depth.
+PROFILE_PATH = "/api/user/profile"
+JOINED_KEY = "dateJoined"
+_JOINED_RE = re.compile(r"((?:19|20)[0-9]{2})-(0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])(?:T[0-9:.]+Z?)?")
+# How long the profile answer is waited for once Statements has opened. The
+# page asks for it as it draws, so it is usually heard by then.
+JOINED_WAIT_MS = 5000
 # The page's own data request, heard and never made.
 API_HOST = "api.venmo.com"
 GRAPHQL_PATH = "/graphql"
@@ -449,6 +460,12 @@ def month_end(month_id) -> str:
     return f"{year:04d}-{month:02d}-{_last_day(year, month):02d}"
 
 
+def month_before(month_id: str) -> str:
+    """The YYYY-MM month before a YYYY-MM month."""
+    year, month = int(month_id[:4]), int(month_id[5:7])
+    return f"{year - 1:04d}-12" if month == 1 else f"{year:04d}-{month - 1:02d}"
+
+
 def months_to_walk(today: _date, floor: str = "", limit: Optional[int] = None) -> List[str]:
     """The finished months, newest first, from the one before `today`'s
     back to `floor` (YYYY-MM-DD, the run's start date) when one is set, and
@@ -569,10 +586,13 @@ class Where:
     """The profile the Statements page settled on: its account type and
     its id, which is private and never written down. `tab` is the statement
     tab a month is opened on, BALANCE_TAB for the Balance tab and "" for the
-    month's plain address, which is the Wallet tab on a statement with tabs."""
+    month's plain address, which is the Wallet tab on a statement with tabs.
+    `joined` is the month the account joined Venmo, YYYY-MM, when the page's
+    own profile answer said it (joined_month), and otherwise ""."""
     account_type: str
     profile_id: str
     tab: str = ""
+    joined: str = ""
 
 
 def statement_query(url) -> Optional[dict]:
@@ -1036,20 +1056,103 @@ def _goto(page, url: str) -> None:
         raise SessionExpired("Venmo showed its sign-in page")
 
 
-def _where(page) -> Where:
+def joined_month(body) -> str:
+    """The month the account joined Venmo, YYYY-MM, from the page's own
+    profile answer, or "" when the answer does not say exactly one. Each
+    JOINED_KEY in the answer's objects counts, at any depth, and one that is
+    not a date makes the answer say none. A list is never looked into, since
+    a list holds other people (friends, payments), whose join dates are not
+    this account's. Nothing else of the answer is read."""
+    found: set = set()
+
+    def walk(node, depth=0):
+        if depth > 8 or not isinstance(node, dict):
+            return
+        for k, v in node.items():
+            if k == JOINED_KEY:
+                m = _JOINED_RE.fullmatch(v.strip()) if isinstance(v, str) else None
+                found.add(f"{m[1]}-{m[2]}" if m else "")
+            else:
+                walk(v, depth + 1)
+    walk(body)
+    return next(iter(found)) if len(found) == 1 else ""
+
+
+class _ProfileAnswer:
+    """Hears the page's own answer to PROFILE_PATH on this site while
+    Statements opens. Nothing is requested here. The answer is held and
+    read after the event that brought it, since inside the event handler
+    its body is still on its way."""
+
+    def __init__(self):
+        self.heard: list = []
+
+    def on_response(self, response) -> None:
+        try:
+            parts = urlsplit(response.url or "")
+            if parts.scheme == "https" and parts.hostname == urlsplit(BASE).hostname \
+                    and parts.path == PROFILE_PATH:
+                self.heard.append(response)
+        except Exception:
+            return
+
+    def joined(self, page) -> str:
+        """The join month the newest answer heard says, waiting up to
+        JOINED_WAIT_MS for one, or "" when none comes or it says none. An
+        answer whose body cannot be read is logged and says none."""
+        waited = 0
+        while not self.heard and waited < JOINED_WAIT_MS:
+            page.wait_for_timeout(POLL_MS)
+            waited += POLL_MS
+        if not self.heard:
+            log.info("the profile answer did not come, so the walk is not bounded by the join month")
+            return ""
+        response = self.heard[-1]
+        if int(response.status) != 200:
+            log.info("the profile answer was not a 200 (%s)", response.status)
+            return ""
+        try:
+            finished = getattr(response, "finished", None)
+            if callable(finished):
+                finished()
+            body = whole_json(response.json())
+        except Exception as e:
+            log.info("the profile answer's body was not read (%s)", type(e).__name__)
+            return ""
+        month = joined_month(body)
+        if not month:
+            log.info("the profile answer did not say one join month")
+        return month
+
+
+def _where(page, joined: bool = False) -> Where:
     """Open Statements by its plain address and read the profile it settles
     on from the address Venmo gives it. The profile id is registered as a
     private word at once. A page that settles anywhere else, or on another
-    account type, stops the list."""
-    _goto(page, DOCUMENTS_URL)
-    q = statement_query(page.url or "")
-    if q is not None:
-        _register([q["profileId"]])
-    if q is None:
-        raise ListStopped("the Statements page did not settle on a statement address")
-    if q["accountType"] != ACCOUNT_TYPE:
-        raise ListStopped("the Statements page settled on a profile this app does not list")
-    return Where(q["accountType"], q["profileId"])
+    account type, stops the list. With `joined`, the month the account
+    joined Venmo is also read from the page's own profile answer
+    (_ProfileAnswer), which is waited for, so only the statement list asks
+    for it."""
+    heard = _ProfileAnswer()
+    if joined:
+        page.on("response", heard.on_response)
+    try:
+        _goto(page, DOCUMENTS_URL)
+        q = statement_query(page.url or "")
+        if q is not None:
+            _register([q["profileId"]])
+        if q is None:
+            raise ListStopped("the Statements page did not settle on a statement address")
+        if q["accountType"] != ACCOUNT_TYPE:
+            raise ListStopped("the Statements page settled on a profile this app does not list")
+        month = heard.joined(page) if joined else ""
+    finally:
+        if joined:
+            try:
+                page.remove_listener("response", heard.on_response)
+            except Exception:
+                pass
+    return Where(q["accountType"], q["profileId"], joined=month)
 
 
 def _tab_drawn(state: dict) -> str:
@@ -1414,14 +1517,22 @@ def collect_download_docs(page, today: Optional[_date] = None, floor: str = "",
     on. The first month
     the page will not show as asked stops the list, holding the months read
     before it, since what a month before the account opened looks like has
-    not been seen, so it is not taken for the start of the history. With no
-    start date, a walk whose oldest
-    month has transactions stops the list too (CapReached), since older
-    months may have them as well. A `limit`, as Diagnose gives, reads that
-    many months only and is never the whole list. A signed-out page raises
-    SessionExpired. Nothing is pressed."""
-    where = _where(page)
+    not been seen, so it is not taken for the start of the history. The
+    month the account joined Venmo, when the page's own profile answer says
+    it (_where), is where the history begins, so the walk goes back to it,
+    or to the start date when that is later. With neither, a walk whose
+    oldest month has transactions stops the list too (CapReached), since
+    older months may have them as well. A `limit`, as Diagnose gives, reads
+    that many months only and is never the whole list. A signed-out page
+    raises SessionExpired. Nothing is pressed."""
+    where = _where(page, joined=limit is None)
     _guard_profile(page, where)
+    if where.joined and limit is None:
+        # From the month before the join month, since dateJoined names no
+        # time zone and a first payment can fall in the month before by
+        # Venmo's statements. A month before the account opened is empty,
+        # and an empty month is skipped.
+        floor = max(floor or "", month_before(where.joined) + "-01")
     docs: List[RawDoc] = []
     empty = 0
     walk = months_to_walk(today or _date.today(), floor, limit)

@@ -61,6 +61,14 @@ class Response:
         return self._body
 
 
+def joined_answer(joined):
+    """The page's own answer about the signed-in user, with invented
+    details beside the join date."""
+    return Response(f"https://{HOST}/api/user/profile", 200, "",
+                    body={"id": FAKE_PROFILE_ID, "username": FAKE_HANDLE[1:], "displayName": FAKE_NAME,
+                          "email": FAKE_EMAIL, "dateJoined": joined})
+
+
 class Locator:
     def __init__(self, n):
         self.n = n
@@ -597,6 +605,79 @@ class Listing(unittest.TestCase):
     def test_a_start_date_past_two_years_is_listed_back_to(self):
         got = site.collect_download_docs(Page(), today=TODAY, floor="2023-10-01")
         self.assertEqual((len(got), got[-1].document_id), (36, "2023-10"))
+
+    def test_the_walk_goes_back_to_the_month_the_account_joined_and_the_list_is_whole(self):
+        # A month before the account joined looks like an empty month, so
+        # only the page's own profile answer says where the history begins.
+        # The walk starts a month early, since the join date names no time
+        # zone. Here every month has rows.
+        page = Page(extra_answers=[joined_answer("2026-03-05T16:07:52")])
+        got = [d.document_id for d in site.collect_download_docs(page, today=TODAY)]
+        self.assertEqual((len(got), got[0], got[-1]), (8, "2026-09", "2026-02"))
+        self.assertEqual(page.listeners + page.requests, [], "every listener is taken off again")
+
+    def test_a_join_month_past_two_years_is_listed_back_to(self):
+        page = Page(extra_answers=[joined_answer("2016-02-05T16:07:52")])
+        got = [d.document_id for d in site.collect_download_docs(page, today=TODAY)]
+        self.assertEqual((len(got), got[-1]), (129, "2016-01"))
+
+    def test_the_later_of_the_start_date_and_the_join_month_bounds_the_walk(self):
+        joined = joined_answer("2026-03-05T16:07:52")
+        got = site.collect_download_docs(Page(extra_answers=[joined]), today=TODAY, floor="2026-06-01")
+        self.assertEqual([d.document_id for d in got], ["2026-09", "2026-08", "2026-07", "2026-06"])
+        got = site.collect_download_docs(Page(extra_answers=[joined]), today=TODAY, floor="2025-01-01")
+        self.assertEqual(got[-1].document_id, "2026-02")
+
+    def test_a_profile_answer_that_says_no_one_join_month_leaves_the_two_year_walk(self):
+        profile = f"https://{HOST}{site.PROFILE_PATH}"
+        for answer in (Response(profile, 500, "", body={"dateJoined": "2026-03-05T16:07:52"}),
+                       Response(profile, 200, "", body=ValueError("gone")),
+                       Response(profile, 200, "", body={"user": {}}),
+                       Response(profile, 200, "", body={"dateJoined": "soon"}),
+                       Response(profile, 200, "", body={"dateJoined": "2026-03-05T16:07:52",
+                                                        "user": {"dateJoined": "2025-01-01T00:00:00"}}),
+                       Response("https://example.invalid" + site.PROFILE_PATH, 200, "",
+                                body={"dateJoined": "2026-03-05T16:07:52"})):
+            with self.subTest(url=answer.url, status=answer.status, body=repr(answer._body)):
+                with self.assertRaises(site.CapReached) as stop:
+                    site.collect_download_docs(Page(extra_answers=[answer]), today=TODAY)
+                self.assertEqual(len(stop.exception.docs), site.MAX_MONTHS)
+
+    def test_the_profile_answer_is_waited_for_only_while_it_has_not_come(self):
+        long = 600_000
+        with mock.patch.object(site, "JOINED_WAIT_MS", long):
+            page = Page()
+            with self.assertRaises(site.CapReached):
+                site.collect_download_docs(page, today=TODAY)
+            self.assertGreaterEqual(sum(page.waited), long, "an answer still to come is waited for")
+            page = Page(extra_answers=[joined_answer("2026-03-05T16:07:52")])
+            site.collect_download_docs(page, today=TODAY)
+            self.assertLess(sum(page.waited), long, "an answer heard is not waited for")
+            page = Page(extra_answers=[Response(f"https://{HOST}{site.PROFILE_PATH}", 500, "")])
+            with self.assertRaises(site.CapReached):
+                site.collect_download_docs(page, today=TODAY)
+            self.assertLess(sum(page.waited), long, "an answer that is not a 200 is not waited past")
+            page = Page()
+            site.collect_download_docs(page, today=TODAY, limit=1)
+            self.assertLess(sum(page.waited), long, "a walk with a limit, as Diagnose reads, does not wait")
+
+    def test_month_before(self):
+        self.assertEqual([site.month_before(m) for m in ("2016-02", "2016-01", "2016-12")],
+                         ["2016-01", "2015-12", "2016-11"])
+
+    def test_joined_month(self):
+        self.assertEqual(site.joined_month({"dateJoined": "2016-02-05T16:07:52"}), "2016-02")
+        self.assertEqual(site.joined_month({"data": {"user": {"dateJoined": "2016-02-05"}}}), "2016-02")
+        # Other people's join dates, in a list, are not this account's.
+        self.assertEqual(site.joined_month({"dateJoined": "2016-02-05T16:07:52",
+                                            "friends": [{"dateJoined": "2020-01-01T00:00:00"}]}),
+                         "2016-02")
+        for bad in ({}, [], None, "2016-02-05", [{"dateJoined": "2016-02-05T16:07:52"}],
+                    {"friends": [{"dateJoined": "2020-01-01T00:00:00"}]}, {"dateJoined": None}, {"dateJoined": 1454688472},
+                    {"dateJoined": "2016-13-05T16:07:52"}, {"dateJoined": "16-02-05"},
+                    {"dateJoined": "2016-02-05T16:07:52", "x": {"dateJoined": "2017-02-05T16:07:52"}},
+                    {"dateJoined": "2016-02-05T16:07:52", "x": {"dateJoined": "later"}}):
+            self.assertEqual(site.joined_month(bad), "", repr(bad))
 
     def test_a_month_that_says_it_is_empty_for_a_moment_is_waited_for(self):
         # "No transactions yet" for most of two seconds, then the rows.

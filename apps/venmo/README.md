@@ -85,14 +85,20 @@ The app opens Statements by its address, which
 Venmo settles on your profile's own statement address, and reads your
 profile from it (the profile id is kept out of every file and log). Then,
 newest first, it opens each finished month by that address with the month
-and year changed, back to your start date. With no start date it reads
-two years, and when the oldest of those months has transactions the run
-saves those months as usual and then ends as a run that stopped, rather
-than call the list complete, since older months may have them too. A
-Resume after it does not call the run finished either. To read further
-back, choose "Between two dates" under "Which dates" and set a From date,
-or set `default_start_date` in `config.json`, and the walk goes back to
-that date. A run of one year walks back to that year's first day. A month is listed,
+and year changed, back to the month before the month your account joined
+Venmo. The page asks Venmo for your profile as it opens, and the app reads
+only the join date from that answer (`dateJoined`). The join date names no
+time zone, so the walk starts one month early. That month is empty, and an
+empty month is skipped. With a start date that is later, the
+walk stops at the start date. If the page's answer does not come or does
+not say one join month, and you set no start date, it reads two years, and
+when the oldest of those months has transactions the run saves those
+months as usual and then ends as a run that stopped, rather than call the
+list complete, since older months may have them too. A Resume after it
+does not call the run finished either. Then, to read further back, choose
+"Between two dates" under "Which dates" and set a From date, or set
+`default_start_date` in `config.json`, and the walk goes back to that
+date. A run of one year walks back to that year's first day. A month is listed,
 and later printed, only when the address still names that month, the
 month picker shows exactly that month, an "Account Statement" heading is
 drawn, nothing is still loading, and either the month's transaction rows
@@ -158,9 +164,10 @@ the following.
   code does not show, which includes whether a visit can name the Balance tab
   in its address. A failure file or a Diagnose from such an account would
   settle it.
-- How far back Venmo's statements go past two years. A month before the
-  account opened shows the same "No transactions yet" as an empty month,
-  so it is skipped, and with a start date the walk goes back to it.
+- Where `dateJoined` sits in the profile answer. A live account showed
+  it on 2026-12-06. The app finds it in the answer's objects at any depth,
+  but not in a list, which holds other people. An answer with two different
+  join dates is taken as none.
 - A month busy enough to need many "Show more" presses (at most 60 are
   made, and each must draw more).
 - What a signed-out visit or answer looks like.
