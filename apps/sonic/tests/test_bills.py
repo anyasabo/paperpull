@@ -359,3 +359,59 @@ def test_more_shapes_of_another_page_stop_the_list(more):
 ])
 def test_a_link_that_is_not_another_page_leaves_the_list_whole(link):
     assert len(site._parse_history(link + history(row()))) == 1
+
+
+def stamped_pdf(lines, stamp="Page: 1 of 4"):
+    """A one-page PDF as Sonic sends some bills: the page draws only a
+    stamp and a Form XObject, and the bill's own text is inside the form.
+    pypdf's layout mode does not read text inside a form, and its plain
+    mode does."""
+    def literal(line):
+        return str(line).replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+    form = "".join("BT /F1 11 Tf 40 %d Td (%s) Tj ET\n" % (760 - 16 * i, literal(line))
+                   for i, line in enumerate(lines)).encode("latin-1")
+    page = b"BT /F2 9 Tf 500 25 Td (%s) Tj ET\nq 1 0 0 1 0 0 cm /CBE Do Q\n" % stamp.encode()
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Resources << /Font << /F2 4 0 R >> /XObject << /CBE 6 0 R >> >> /Contents 5 0 R >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>",
+        b"<< /Length %d >>\nstream\n" % len(page) + page + b"\nendstream",
+        b"<< /Type /XObject /Subtype /Form /BBox [0 0 612 792] "
+        b"/Resources << /Font << /F1 7 0 R >> >> /Length %d >>\nstream\n" % len(form) + form + b"\nendstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for n, body in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % n + body + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    for offset in offsets:
+        out += b"%010d 00000 n \n" % offset
+    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
+    return bytes(out) + b" " * 4000
+
+
+def test_a_bill_drawn_inside_a_form_on_its_first_page_is_read_and_saved(tmp_path):
+    # Sonic sent the bills of 2023-02 and 2024-02 so, four pages where the
+    # others have three, and both failed each run as unreadable.
+    page = Page()
+    doc = site.collect_download_docs(page)[0]
+    page.pdfs[FIRST] = stamped_pdf(["Sonic", "Payment Due On: 03/01/32", "Invoice Date: 02/15/32",
+                                    f"Invoice Number: {FIRST}", "Statement of the account " * 3])
+    assert site.download_bill(page, doc.date_text, tmp_path / "bill.pdf", document_id=doc.document_id)
+    assert site.last_refusal() == ""
+    assert (tmp_path / "bill.pdf").read_bytes() == page.pdfs[FIRST]
+
+
+def test_a_bill_inside_a_form_is_still_checked_for_its_own_number(tmp_path):
+    page = Page()
+    doc = site.collect_download_docs(page)[0]
+    page.pdfs[FIRST] = stamped_pdf(["Sonic", "Payment Due On: 03/01/32", "Invoice Date: 02/15/32",
+                                    f"Invoice Number: {SECOND}", "Statement of the account " * 3])
+    assert not site.download_bill(page, doc.date_text, tmp_path / "bill.pdf", document_id=doc.document_id)
+    assert site.last_refusal() == "wrong"
+    assert not (tmp_path / "bill.pdf").exists()

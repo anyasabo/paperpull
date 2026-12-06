@@ -314,14 +314,27 @@ def _fetch_pdf(page, invoice_id: str) -> bytes:
 
 def _first_page(data: bytes):
     """The first page's text, or None when the PDF cannot be read or holds
-    too little text to say which bill it is (identity.MIN_TEXT)."""
-    try:
-        pages = pdf_reader.page_texts(data, pages=1, layout=True)
-    except Exception:
-        return None
-    if not pages or len("".join(pages[0].split())) < identity.MIN_TEXT:
-        return None
-    return pages[0]
+    too little text to say which bill it is (identity.MIN_TEXT).
+
+    The text is read in pypdf's layout mode, and in its plain mode when
+    layout mode reads too little. Some bills (2023-02 and 2024-02 of one
+    account) draw their first page as a stamp, "Page: 1 of 4", and a Form
+    XObject that holds the bill. pypdf's layout mode reads only the page's
+    own content stream and not a form that it draws (pypdf 7.2.0,
+    PageObject._layout_mode_text), so it read the stamp alone, and each
+    such bill failed as unreadable. Plain mode reads the form.
+
+    A PDF that could not be read at all, or was refused for a limit, is not
+    read a second time (pdf_reader already tries plain mode for a layout
+    read that raises)."""
+    for layout in (True, False):
+        try:
+            pages = pdf_reader.page_texts(data, pages=1, layout=layout)
+        except Exception:
+            return None
+        if pages and len("".join(pages[0].split())) >= identity.MIN_TEXT:
+            return pages[0]
+    return None
 
 
 def _pdf_matches(data: bytes, bill: Bill) -> bool:
