@@ -538,7 +538,7 @@ class App:
 
         # Statements are grouped by account into expandable accordions; each
         # group's rows carry a date + a "View" button (no documents API).
-        raw = site.collect_documents(page, self.claim_types)
+        raw = site.collect_documents(page, claim_types=self.claim_types)
         log.info("Anthem: collected %d document rows across accounts", len(raw))
         n_new = 0
         for d in raw:
@@ -1473,7 +1473,7 @@ class App:
                 (fr.url or "")[:120]
                 for pg in page.context.pages if not pg.is_closed()
                 for fr in pg.frames if site.is_anthem_frame(fr)]
-            docs = site.collect_documents(page, self.claim_types)
+            docs = site.collect_documents(page, claim_types=self.claim_types)
             info["collected"] = len(docs)
             info["samples"] = []
             for d in docs[:12]:

@@ -89,7 +89,7 @@ def run(tmp_path, monkeypatch, capsys):
         raise EOFError
     monkeypatch.setattr("builtins.input", no_console)
     monkeypatch.setattr(app_mod.App, "check_session", lambda *_a, **_kw: False)
-    monkeypatch.setattr(site, "collect_documents", lambda _page, _types=None: [])
+    monkeypatch.setattr(site, "collect_documents", lambda _page, claim_types=None: [])
     happened = []
     for name in OTHER_LISTS:
         monkeypatch.setattr(app_mod.App, name,
