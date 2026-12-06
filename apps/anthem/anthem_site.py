@@ -930,8 +930,9 @@ class Collected(list):
         self.unlisted = list(unlisted)
 
 
-def collect_documents(page) -> List[dict]:
-    """Every EOB Anthem holds, across all three claim types, newest first.
+def collect_documents(page, claim_types=None) -> List[dict]:
+    """Every EOB Anthem holds, across the claim types named (all of
+    CLAIM_TYPES when none are), newest first.
 
     Returns dicts {title, date, account, href, doc_id}, as a Collected. The
     identity (doc_id = claimType|claimId|docKind|seq) is stable and
@@ -954,7 +955,7 @@ def collect_documents(page) -> List[dict]:
             "again and make sure the member portal tab is open")
 
     start, end = _date_window()
-    for claim_type in CLAIM_TYPES:
+    for claim_type in (CLAIM_TYPES if claim_types is None else claim_types):
         try:
             raw = _summary_rows(page, claim_type, start, end)
         except SessionExpired:

@@ -210,6 +210,29 @@ def retire_token_records(progress, discovery) -> int:
     return retired
 
 
+def claim_types_of(config: dict) -> list:
+    """The claim types whose EOB lists are asked for: every one of
+    site.CLAIM_TYPES but those that `skip_claim_types` in config.json names.
+
+    A member whose pharmacy benefit is with another company gets an error
+    from Anthem for the Pharmacy list (a 500), not an empty list, in every
+    run. A list that did not come counts as failed and leaves the list not
+    whole, so such a member skips Pharmacy here. The setting names what is
+    left out, so a claim type added to this app later is asked for in an
+    install made before it. A setting that is not a list of known claim
+    types, each once, stops the run before anything is asked, since a
+    misspelled type would leave a list asked for that was meant to be
+    skipped, with no word said."""
+    skip = config.get("skip_claim_types")
+    if skip is None:
+        skip = []
+    if (not isinstance(skip, list) or len(set(map(str, skip))) != len(skip)
+            or not all(isinstance(t, str) and t in site.CLAIM_TYPES for t in skip)):
+        raise SystemExit("skip_claim_types in config.json must list none or more of %s, each once."
+                         % ", ".join(site.CLAIM_TYPES))
+    return [t for t in site.CLAIM_TYPES if t not in skip]
+
+
 class App:
     _journal = None
     _requests = None
@@ -224,6 +247,7 @@ class App:
             else (PROJECT_DIR / "config.json")
         self.config = load_config(cfg_path)
         ensure_owner(self.config, cfg_path)
+        self.claim_types = claim_types_of(self.config)
         set_filename_owner(self.config.get("owner", "") if self.config.get("owner_in_filename") else "")
         self.paths = Paths(Path(self.config["output_dir"]))
         self.paths.ensure()
@@ -514,7 +538,7 @@ class App:
 
         # Statements are grouped by account into expandable accordions; each
         # group's rows carry a date + a "View" button (no documents API).
-        raw = site.collect_documents(page)
+        raw = site.collect_documents(page, self.claim_types)
         log.info("Anthem: collected %d document rows across accounts", len(raw))
         n_new = 0
         for d in raw:
@@ -1449,7 +1473,7 @@ class App:
                 (fr.url or "")[:120]
                 for pg in page.context.pages if not pg.is_closed()
                 for fr in pg.frames if site.is_anthem_frame(fr)]
-            docs = site.collect_documents(page)
+            docs = site.collect_documents(page, self.claim_types)
             info["collected"] = len(docs)
             info["samples"] = []
             for d in docs[:12]:

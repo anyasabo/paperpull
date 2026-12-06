@@ -126,7 +126,7 @@ def run(tmp_path, monkeypatch, capsys):
     def no_console(*_a, **_kw):
         raise EOFError
     monkeypatch.setattr("builtins.input", no_console)
-    monkeypatch.setattr(site, "collect_documents", lambda _page: [])
+    monkeypatch.setattr(site, "collect_documents", lambda _page, _types=None: [])
     # Anthem declares no selectors of its own. One is given here, so the
     # selectors section has something to say at each step.
     monkeypatch.setattr(site, "FALLBACK", {"eob_row": "tr.eob-row"}, raising=False)

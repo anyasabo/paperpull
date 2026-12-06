@@ -245,3 +245,64 @@ def test_what_is_said_of_two_statements_none_saved_before(run, capsys):
     said = capsys.readouterr().out
     assert "this run fetches none of them" in said
     assert "earlier run saved" not in said
+
+
+# -- a claim type the account does not have ----------------------------------
+# A member whose pharmacy benefit is with another company gets a 500 for the
+# Pharmacy list in every run (three runs in a week on 0.71.0 and 0.73.0), so
+# every run counted a failure and no list was ever whole. `skip_claim_types`
+# in config.json names the lists the account does not have.
+
+class Asked(Partly):
+    """Partly, noting each claim type whose list was asked for."""
+
+    def __init__(self, rows_by_type, refused):
+        super().__init__(rows_by_type, refused)
+        self.asked = []
+
+    def evaluate(self, js, arg=None):
+        if "eob.v1.summary" in js:
+            self.asked.append(arg["claimType"])
+        return super().evaluate(js, arg)
+
+
+def test_the_example_config_skips_no_claim_type():
+    config = json.loads((APP / "config.example.json").read_text(encoding="utf-8"))
+    assert config["skip_claim_types"] == []
+
+
+def test_only_the_claim_types_named_are_asked_for(monkeypatch):
+    signed_in(monkeypatch)
+    page = Asked({"Medical": [claim_row()]}, {"Pharmacy": 500})
+    rows = site.collect_documents(page, claim_types=["Medical", "Chiropractic"])
+    assert page.asked == ["Medical", "Chiropractic"]
+    assert [r["doc_id"] for r in rows] == [EOB] and rows.unlisted == []
+
+
+def test_discover_without_a_claim_type_the_account_does_not_have_is_whole(run, capsys):
+    page = Asked({"Medical": [claim_row()]}, {"Pharmacy": 500})
+    app = run(page, skip_claim_types=["Pharmacy"])
+    assert "Pharmacy" not in page.asked
+    assert {r["document_id"] for r in app.discovery.data.values()} == {EOB}
+    assert app.stats["failed"] == 0
+    assert listing.last(app) != listing.STOPPED
+    assert failure_text(app) == ""
+    assert "did not come" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("skip", [None, []])
+def test_discover_that_skips_no_claim_type_asks_for_every_list(run, skip):
+    page = Asked({"Medical": [claim_row()]}, {})
+    app = run(page, skip_claim_types=skip)
+    assert page.asked == site.CLAIM_TYPES
+    assert app.stats["failed"] == 0
+
+
+@pytest.mark.parametrize("bad", [["Dental"], ["pharmacy"], ["Pharmacy", "Pharmacy"], "Pharmacy",
+                                 [None], 7, {}])
+def test_a_skip_claim_types_setting_it_cannot_use_stops_before_anything_is_asked(run, bad):
+    page = Asked({"Medical": [claim_row()]}, {})
+    with pytest.raises(SystemExit) as stop:
+        run(page, skip_claim_types=bad)
+    assert "skip_claim_types" in str(stop.value)
+    assert page.asked == []
