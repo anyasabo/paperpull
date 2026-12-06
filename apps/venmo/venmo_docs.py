@@ -547,6 +547,11 @@ class App:
                 print(f"   It stopped on {stop.month}.")
             print(f"   The {len(stop.docs)} statement(s) listed before it stopped are kept,")
             print("   and this run stops rather than call the list read. Run it again.")
+            # Why it stopped goes to the run's log too, and not only to the
+            # console, which no file keeps. Each reason is this app's own
+            # words (venmo_site.ListStopped).
+            log.warning("the statement list stopped partway%s: %s",
+                        f" on {stop.month}" if stop.month else "", stop)
             self.write_failure("read the documents list", "the list stopped partway",
                                extra={"month_page": stop.seen} if stop.seen else None)
             raise SystemExit(1)

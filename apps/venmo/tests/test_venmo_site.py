@@ -1066,6 +1066,19 @@ class Orchestrator(WithPrinter):
         self.assertIn("stopped partway", said.getvalue())
         self.assertTrue(hasattr(listing, "read_whole"))
 
+    def test_a_list_that_stops_says_why_in_the_log(self):
+        # The reason went only to the console, so the run's log said nothing
+        # of why the list stopped.
+        app = make_app(self.tmp, "--discover")
+        app.page = lambda: Page(refuse_before=(2026, 8), start=statement_url())
+        app.check_session = lambda p: None
+        with redirect_stdout(io.StringIO()), self.assertRaises(SystemExit), \
+                self.assertLogs("venmo_docs", level="WARNING") as logged:
+            app.cmd_discover()
+        self.assertTrue(any("the month picker does not show the month asked for" in line and "2026-07" in line
+                            for line in logged.output), logged.output)
+        self.assertFalse(any(FAKE_PROFILE_ID in line for line in logged.output))
+
     def test_a_list_that_stops_says_what_the_page_held_in_the_failure_file(self):
         app = make_app(self.tmp, "--discover")
         page = Page(rows=0, kids=0, start=statement_url(), body={"errors": [{"message": FAKE_NAME}], "data": None})
