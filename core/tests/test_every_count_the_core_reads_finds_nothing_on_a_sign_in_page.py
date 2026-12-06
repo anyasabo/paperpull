@@ -134,6 +134,8 @@ STAND_INS = {
     "self._reads_notices()": "True, the reader's own default, which opens the notices list too",
     "self._only_accounts()": "the last fours the config's only_accounts names, none in the "
                              "template, so every account, as an install starts (Wells Fargo, #221)",
+    "self.claim_types": "None, the reader's own default, every claim type, as the template's "
+                        "skip_claim_types skips none (Anthem)",
 }
 
 # Arguments a Diagnose hands one reader that are of its own walk, by name,
@@ -282,6 +284,9 @@ def _stand_in(text: str, app: str):
         return True
     if text == "self._only_accounts()":
         return list(config.get("only_accounts") or [])
+    if text == "self.claim_types":
+        assert not config.get("skip_claim_types"), (app, "the template skips a claim type")
+        return None
     raise KeyError(text)
 
 
