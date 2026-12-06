@@ -212,6 +212,6 @@ def test_run_all_takes_the_lists_inside_its_year(build, monkeypatch):
     page = SimpleNamespace(url="https://membersecure.anthem.com/member/documents")
     monkeypatch.setattr(app, "page", lambda: page)
     monkeypatch.setattr(site, "ensure_statements", lambda _pg: True)
-    monkeypatch.setattr(site, "collect_documents", lambda _pg: [])
+    monkeypatch.setattr(site, "collect_documents", lambda _pg, _types=None: [])
     app.cmd_run("all")
     assert set(fetched) == inside(year="2025")

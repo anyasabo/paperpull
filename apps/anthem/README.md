@@ -4,7 +4,10 @@ Downloads your Anthem Blue Cross Blue Shield member documents as PDFs, read-only
 and delete-safe, part of [PaperPull](../../README.md):
 
 - **Explanation of Benefits (EOB)**, Medical, Pharmacy and Chiropractic (and EOB
-  Checks).
+  Checks). If your pharmacy benefit is with another company, Anthem answers
+  the Pharmacy list with an error in every run, and each run then counts a
+  failure. Then set `"skip_claim_types": ["Pharmacy"]` in `config.json`. Do
+  the same for a claim type that your plan does not have.
 - **Member documents**, plan and benefit documents across **every coverage year**
   the portal keeps (plan confirmations, Evidence of Coverage, Certificate of
   Coverage, and a 1095-B tax form if the account has one).

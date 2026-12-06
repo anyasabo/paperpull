@@ -9,6 +9,7 @@
     "Insurance Document",
     "Tax Document"
   ],
+  "skip_claim_types": [],
   "default_start_date": "",
   "min_pdf_bytes": 2000,
   "max_path_length": 240,
